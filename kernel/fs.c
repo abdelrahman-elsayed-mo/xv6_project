@@ -477,7 +477,24 @@ bmap(struct inode *ip, uint bn)
 static void
 free_indirect(uint dev, uint blockno, int depth)
 {
+  int j;
+  struct buf *bp;
+  uint *a;
 
+  bp = bread(dev, blockno);
+  a = (uint*)bp->data;
+
+  for(j = 0; j < NINDIRECT; j++){
+    if(a[j]){
+      if(depth == 1)
+        bfree(dev, a[j]);
+      else
+        free_indirect(dev, a[j], depth - 1);
+    }
+  }
+
+  brelse(bp);
+  bfree(dev, blockno);
 }
 
 // Truncate inode (discard contents).
@@ -485,7 +502,41 @@ free_indirect(uint dev, uint blockno, int depth)
 void
 itrunc(struct inode *ip)
 {
+  int i, j;
+  struct buf *bp;
+  uint *a;
 
+  // Free direct blocks.
+  for(i = 0; i < NDIRECT; i++){
+    if(ip->addrs[i]){
+      bfree(ip->dev, ip->addrs[i]);
+      ip->addrs[i] = 0;
+    }
+  }
+
+  // Free singly-indirect block.
+  if(ip->addrs[NDIRECT]){
+    bp = bread(ip->dev, ip->addrs[NDIRECT]);
+    a = (uint*)bp->data;
+
+    for(j = 0; j < NINDIRECT; j++){
+      if(a[j])
+        bfree(ip->dev, a[j]);
+    }
+
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT]);
+    ip->addrs[NDIRECT] = 0;
+  }
+
+  // Free doubly-indirect block.
+  if(ip->addrs[NDIRECT + 1]){
+    free_indirect(ip->dev, ip->addrs[NDIRECT + 1], 2);
+    ip->addrs[NDIRECT + 1] = 0;
+  }
+
+  ip->size = 0;
+  iupdate(ip);
 }
 
 // Copy stat information from inode.
